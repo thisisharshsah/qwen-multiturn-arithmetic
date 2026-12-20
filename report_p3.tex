@@ -1,0 +1,238 @@
+\documentclass[12pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{setspace}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue]{hyperref}
+
+\definecolor{rulegrey}{HTML}{8C8C8C}
+\definecolor{headgrey}{HTML}{EDEDED}
+\arrayrulecolor{rulegrey}
+\setlength{\arrayrulewidth}{0.5pt}
+
+\onehalfspacing
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{3em}
+
+\titleformat{\section}{\fontsize{14}{18}\selectfont\bfseries}{\thesection.}{0.4em}{}
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+
+\captionsetup{font=normalsize,labelfont=bf,textfont=it,labelsep=period,justification=centering}
+\captionsetup[table]{position=top,skip=4pt}
+\captionsetup[figure]{position=bottom,skip=4pt}
+
+\setlist{leftmargin=0.375in,itemsep=3pt,topsep=2pt,parsep=0pt}
+
+\newcommand{\tablestyle}{\centering\setstretch{1}\renewcommand{\arraystretch}{1.15}}
+\newcommand{\head}{\rowcolor{headgrey}}
+
+\begin{document}
+
+\begin{center}
+{\fontsize{14}{18}\selectfont\bfseries Multi-Turn Arithmetic with Qwen2.5-0.5B-Instruct: LoRA Adaptation Across Split User Turns\par}
+\vspace{6pt}
+Harsh Kumar Sah (hs6259) and Maaz Imam (smi6079)\par
+NYU Tandon School of Engineering, Deep Learning, Fall 2026, Project 3\par
+\end{center}
+
+\section{Overview}\label{sec:overview}
+We evaluate how well \texttt{Qwen/Qwen2.5-0.5B-Instruct} \cite{qwen25} solves integer arithmetic expressions when a single task prompt is split across 1, 3, 6, or 12 consecutive user turns. Every turn receives a reply from the model, the full conversation history is preserved, and only the final assistant reply is scored against a strict \texttt{FINAL:} integer format.
+
+We compare three methods on the same subset of \texttt{validation.csv} (rows 100 to 149, $n = 50$ expressions per seed, seeds 0, 1, and 2):
+\begin{enumerate}
+\item \textbf{\texttt{base}:} frozen \texttt{Qwen/Qwen2.5-0.5B-Instruct}.
+\item \textbf{\texttt{p2\_adapter}:} the Project 2 single-turn arithmetic LoRA adapter \cite{lora,peft} trained with an SFT warm start followed by hard-focus GRPO \cite{deepseekmath,trl} (rank 7 on \texttt{q\_proj}, \texttt{k\_proj}, \texttt{v\_proj}, and \texttt{o\_proj}, alpha 14, 946,176 trainable parameters).
+\item \textbf{\texttt{mt\_lora}:} a multi-turn LoRA adapter trained to wait on partial turns before solving on the final turn.
+\end{enumerate}
+
+Main findings:
+\begin{itemize}
+\item \textbf{Multi-turn accuracy.} \texttt{mt\_lora} leads at every turn count: 99.33\% (1 turn), 94.67\% (3 turns), 89.33\% (6 turns), and 24.67\% (12 turns), compared with 4.00\% at 12 turns for both \texttt{base} and \texttt{p2\_adapter}.
+\item \textbf{Format reliability.} Across 1, 3, and 6 turns, \texttt{mt\_lora} produces 0.00\% invalid answers. At 12 turns, its mean invalid rate is 8.00\%, versus 24.67\% for \texttt{p2\_adapter} and 2.67\% for \texttt{base}.
+\item \textbf{Latency.} At 12 turns, \texttt{mt\_lora} finishes in 178.8--201.5 s per seed (mean 188.5 s), which is 4.3$\times$ faster than \texttt{p2\_adapter} (mean 812.8 s) and 6.9$\times$ faster than \texttt{base} (mean 1301.7 s), because it emits concise acknowledgements on partial turns.
+\item \textbf{Distinct failure modes.} On 12-turn tasks, \texttt{mt\_lora} waits cleanly on turn 1 and fails during cross-turn reconstruction (most often dropping the trailing subtraction on $a \times b - c$, in 16 of 33 rows). By contrast, \texttt{p2\_adapter} and \texttt{base} answer incomplete turn-1 fragments or refuse, and frequently collapse to \texttt{42} (38/150 and 40/150 rows respectively).
+\end{itemize}
+
+The remaining sections cover the evaluation protocol (Section~\ref{sec:protocol}), methods and provenance notes (Section~\ref{sec:methods}), quantitative results (Section~\ref{sec:results}), 12-turn error analysis (Section~\ref{sec:errors}), and discussion (Section~\ref{sec:disc}).
+
+\section{Evaluation Protocol}\label{sec:protocol}
+Evaluation is implemented in \texttt{multiturn\_eval.py}. For each expression in rows 100 to 149 of \texttt{validation.csv} ($n = 50$ rows per seed), \texttt{build\_pieces} takes the standard user prompt returned by \texttt{reward.messages(expression)} and splits it into $k \in \{1, 3, 6, 12\}$ pieces using \texttt{baseline.split\_task}. When $k > 1$, \texttt{baseline.FINAL\_REQUEST} is appended to the final piece. Pieces are sent one per user turn, the model generates a reply after each turn, and the entire multi-turn chat history is retained.
+
+Adapters are loaded onto \texttt{Qwen/Qwen2.5-0.5B-Instruct} via \texttt{PeftModel.from\_pretrained} and merged with \texttt{merge\_and\_unload()}. Model inference runs in \texttt{bfloat16} on CUDA (or \texttt{float32} on CPU) with \texttt{sdpa} attention, left padding, and KV caching enabled. CLI defaults in \texttt{multiturn\_eval.py} are \texttt{--batch 32}, \texttt{--max-new-tokens 128}, and \texttt{--temperature 0.7} (0 selects greedy decoding). Only the last assistant reply is scored using \texttt{reward.parse\_answer}, which accepts an integer of at most six digits only when there is a single \texttt{FINAL:} line positioned as the last nonempty line; anything else is recorded as \texttt{INVALID}.
+
+\textbf{Closing request.} The original \texttt{baseline.py.bak} ends a split task with \emph{That was the last part of the task. Now give the final answer.} The current \texttt{baseline.py}, which both the evaluation and the training script import, adds one sentence, so \texttt{FINAL\_REQUEST} reads \emph{That was the last part of the task. Now give the final answer. End your reply with a line of the form FINAL: <number>.} \texttt{split\_task} cuts the prompt at sentence boundaries, falls back to word boundaries when the prompt has fewer than $k$ sentences, and joins consecutive units into exactly $k$ pieces of roughly equal length.
+
+\section{Methods}\label{sec:methods}
+\textbf{\texttt{base}.} Frozen \texttt{Qwen/Qwen2.5-0.5B-Instruct} with no adapter weights.
+
+\textbf{\texttt{p2\_adapter}.} The Project 2 single-turn arithmetic adapter (\texttt{exp\_grpo3\_hardfocus/adapter}), trained in two stages on \texttt{train.csv}: (1) an SFT warm start teaching step-by-step arithmetic traces ending in \texttt{FINAL: <integer>} (defaults: 3 epochs, batch size 8, gradient accumulation 2, learning rate $3\times10^{-4}$, seed 42), and (2) 150 steps of hard-focus GRPO on a 159-row mix (111 focus rows plus 48 easy/medium anchors, $G=8$, learning rate $1\times10^{-5}$, $\beta=0.02$, seed 42). The adapter uses LoRA rank 7, alpha 14, dropout 0.0, and targets \texttt{q\_proj}, \texttt{k\_proj}, \texttt{v\_proj}, and \texttt{o\_proj}, totaling 946,176 trainable parameters. On the full 300-row single-turn validation set under greedy decoding, it achieved 98.00\% accuracy (294/300) with 0 invalid answers.
+
+\textbf{\texttt{mt\_lora}.} A multi-turn LoRA adapter trained with \texttt{train\_multiturn.py} to defer computation on incomplete user turns (replying \emph{Noted. Please send the rest of the task.}) until the final turn arrives. Training continues from the \texttt{p2\_adapter} weights, so the LoRA configuration is unchanged: rank 7, alpha 14, dropout 0.0, on \texttt{q\_proj}, \texttt{k\_proj}, \texttt{v\_proj}, and \texttt{o\_proj}, with 946,176 trainable parameters. Each run uses 1,000 shuffled rows of \texttt{train.csv}, and each row becomes one chat. The standard prompt is split into $k$ user turns exactly as in evaluation, with $k$ drawn at random from $\{1, 2, 4, 5, 8, 10\}$ and redrawn every epoch, so none of the evaluated splits of 3, 6, or 12 turns is seen in training. Every turn but the last is answered with the acknowledgement, and the last with the verified step-by-step trace from Project 2 ending in \texttt{FINAL: <answer>}. The loss is cross-entropy on assistant tokens only.
+
+Training runs for 2 epochs at batch size 8 (250 steps) in \texttt{float32} with AdamW (learning rate $1\times10^{-4}$, no weight decay, gradient clipping at 1.0), linear warm-up over the first 5\% of steps, then cosine decay. After each epoch the adapter is scored with greedy decoding at 3 and 12 turns on the first 20 rows of \texttt{validation.csv}, which do not overlap the evaluation rows, and the better epoch is kept. This was epoch 2 for every seed (mean validation accuracy 57.5\%, 60.0\%, and 60.0\%). One adapter is trained per seed (0, 1, and 2) and evaluated with the same sampling seed. All three runs used CPU on NYU HPC with no GPU (the logs report \texttt{device=cpu}) and took 863, 815, and 837 seconds including the validation passes.
+
+\section{Results}\label{sec:results}
+Table~\ref{tab:summary} reports aggregated accuracy and invalid rates from \texttt{results\_summary.csv} across seeds 0, 1, and 2 ($n = 50$ rows per seed). Figures~\ref{fig:acc}, \ref{fig:inv}, and \ref{fig:seed} visualize accuracy vs.\ turn count, invalid rate vs.\ turn count, and per-seed variability.
+
+\begin{table}[H]
+\tablestyle
+\caption{Summary accuracy and invalid rates across 3 seeds ($n = 50$ rows per seed, \texttt{validation.csv} rows 100 to 149). Source: \texttt{results\_summary.csv}.}\label{tab:summary}
+\begin{tabular}{|l|r|r|r|r|r|}
+\hline
+\head\textbf{Method} & \textbf{Turns} & \textbf{Mean Acc} & \textbf{Std Acc} & \textbf{Min--Max Acc} & \textbf{Mean Invalid}\\
+\hline
+\texttt{base} & 1 & 38.67\% & 2.31\% & 36.00\%--40.00\% & 0.67\%\\
+\hline
+\texttt{base} & 3 & 64.67\% & 3.06\% & 62.00\%--68.00\% & 0.67\%\\
+\hline
+\texttt{base} & 6 & 74.00\% & 4.00\% & 70.00\%--78.00\% & 1.33\%\\
+\hline
+\texttt{base} & 12 & 4.00\% & 4.00\% & 0.00\%--8.00\% & 2.67\%\\
+\hline
+\texttt{p2\_adapter} & 1 & 96.67\% & 2.31\% & 94.00\%--98.00\% & 0.00\%\\
+\hline
+\texttt{p2\_adapter} & 3 & 89.33\% & 4.16\% & 86.00\%--94.00\% & 0.67\%\\
+\hline
+\texttt{p2\_adapter} & 6 & 80.00\% & 2.00\% & 78.00\%--82.00\% & 0.00\%\\
+\hline
+\texttt{p2\_adapter} & 12 & 4.00\% & 0.00\% & 4.00\%--4.00\% & 24.67\%\\
+\hline
+\textbf{\texttt{mt\_lora}} & 1 & \textbf{99.33\%} & 1.15\% & 98.00\%--100.00\% & \textbf{0.00\%}\\
+\hline
+\textbf{\texttt{mt\_lora}} & 3 & \textbf{94.67\%} & 1.15\% & 94.00\%--96.00\% & \textbf{0.00\%}\\
+\hline
+\textbf{\texttt{mt\_lora}} & 6 & \textbf{89.33\%} & 1.15\% & 88.00\%--90.00\% & \textbf{0.00\%}\\
+\hline
+\textbf{\texttt{mt\_lora}} & 12 & \textbf{24.67\%} & 3.06\% & 22.00\%--28.00\% & 8.00\%\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{plot_accuracy_vs_turns.png}
+\caption{Mean accuracy across turn counts on \texttt{validation.csv} rows 100 to 149 (3 seeds, $n = 50$ per seed).}\label{fig:acc}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{plot_invalid_vs_turns.png}
+\caption{Mean invalid output rate across turn counts under the strict \texttt{FINAL:} parser.}\label{fig:inv}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{plot_per_seed.png}
+\caption{Per-seed accuracy across turn counts for seeds 0, 1, and 2.}\label{fig:seed}
+\end{figure}
+
+\textbf{Twelve-turn breakdown.} All three methods drop sharply between 6 and 12 turns. Table~\ref{tab:t12} details each seed at 12 turns from the per-method CSV files. Notably, \texttt{base} accuracy increases from 38.67\% at 1 turn to 74.00\% at 6 turns before collapsing to 4.00\% at 12 turns, whereas both LoRA adapters start near ceiling at 1 turn and degrade monotonically, with \texttt{mt\_lora} retaining +20.67 percentage points over both baselines at 12 turns and running substantially faster.
+
+\begin{table}[H]
+\tablestyle
+\caption{Per-seed 12-turn accuracy, invalid rate, and wall-clock runtime ($n = 50$ rows per seed).}\label{tab:t12}
+\begin{tabular}{|l|r|r|r|r|}
+\hline
+\head\textbf{Method} & \textbf{Seed} & \textbf{Accuracy} & \textbf{Invalid} & \textbf{Runtime (s)}\\
+\hline
+\texttt{base} & 0 & 0.00\% (0/50) & 0.00\% (0/50) & 1236.6\\
+\hline
+\texttt{base} & 1 & 4.00\% (2/50) & 6.00\% (3/50) & 1306.5\\
+\hline
+\texttt{base} & 2 & 8.00\% (4/50) & 2.00\% (1/50) & 1361.9\\
+\hline
+\texttt{p2\_adapter} & 0 & 4.00\% (2/50) & 30.00\% (15/50) & 729.7\\
+\hline
+\texttt{p2\_adapter} & 1 & 4.00\% (2/50) & 26.00\% (13/50) & 752.9\\
+\hline
+\texttt{p2\_adapter} & 2 & 4.00\% (2/50) & 18.00\% (9/50) & 955.9\\
+\hline
+\texttt{mt\_lora} & 0 & 22.00\% (11/50) & 4.00\% (2/50) & 185.3\\
+\hline
+\texttt{mt\_lora} & 1 & 28.00\% (14/50) & 10.00\% (5/50) & 178.8\\
+\hline
+\texttt{mt\_lora} & 2 & 24.00\% (12/50) & 10.00\% (5/50) & 201.5\\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Difficulty breakdown.} Table~\ref{tab:diff} and Figure~\ref{fig:diff} split the same records by the difficulty label of each validation row, pooling the three seeds (11 easy, 19 medium, and 20 hard rows per seed). At 1 turn, \texttt{base} solves 90.9\% of easy tasks but only 1 of 60 hard ones. Its gain up to 6 turns comes from medium and hard tasks (hard: 58.3\% at 3 turns and 70.0\% at 6), while its easy accuracy falls to 72.7\%. \texttt{p2\_adapter} loses most on hard tasks at 6 turns (63.3\%). \texttt{mt\_lora} holds 100\% on medium and 88.3\% on hard tasks at 6 turns, but drops to 72.7\% on easy tasks there, below \texttt{p2\_adapter} (90.9\%). At 12 turns \texttt{mt\_lora} leads at every level (42.4\%, 24.6\%, and 15.0\% on easy, medium, and hard), while neither baseline exceeds 12.1\% at any level and both score 0 of 60 on hard tasks.
+
+\begin{table}[H]
+\tablestyle
+\caption{Accuracy by task difficulty, pooled over seeds 0, 1, and 2 (33 easy, 57 medium, and 60 hard records per cell). Source: \texttt{results\_by\_difficulty.csv}.}\label{tab:diff}
+\begin{tabular}{|l|l|r|r|r|r|}
+\hline
+\head\textbf{Method} & \textbf{Difficulty} & \textbf{1 turn} & \textbf{3 turns} & \textbf{6 turns} & \textbf{12 turns}\\
+\hline
+\texttt{base} & easy & 90.9\% & 72.7\% & 72.7\% & 12.1\%\\
+\hline
+\texttt{base} & medium & 47.4\% & 66.7\% & 78.9\% & 3.5\%\\
+\hline
+\texttt{base} & hard & 1.7\% & 58.3\% & 70.0\% & 0.0\%\\
+\hline
+\texttt{p2\_adapter} & easy & 100.0\% & 93.9\% & 90.9\% & 3.0\%\\
+\hline
+\texttt{p2\_adapter} & medium & 100.0\% & 84.2\% & 91.2\% & 8.8\%\\
+\hline
+\texttt{p2\_adapter} & hard & 91.7\% & 91.7\% & 63.3\% & 0.0\%\\
+\hline
+\texttt{mt\_lora} & easy & 100.0\% & 93.9\% & 72.7\% & 42.4\%\\
+\hline
+\texttt{mt\_lora} & medium & 100.0\% & 100.0\% & 100.0\% & 24.6\%\\
+\hline
+\texttt{mt\_lora} & hard & 98.3\% & 90.0\% & 88.3\% & 15.0\%\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{plot_difficulty.png}
+\caption{Accuracy by task difficulty across turn counts, seeds pooled.}\label{fig:diff}
+\end{figure}
+
+\section{Twelve-Turn Error Analysis}\label{sec:errors}
+The 450 saved 12-turn records (150 per method across seeds 0, 1, and 2) in the three per-method sample files show qualitatively different failure modes:
+\begin{itemize}
+\item \textbf{\texttt{mt\_lora} (37/150 correct, 12/150 invalid).} Across all inspected rows, the model waits cleanly on turn 1 with \emph{Noted. Please send the rest of the task.} Its errors therefore reflect cross-turn reconstruction rather than premature chatter:
+\begin{itemize}
+\item \emph{Truncated trailing subtraction on $a \times b - c$:} Across all 3 seeds (33 rows), 7/33 are correct and 16/33 compute $a \times b$ accurately but stop before subtracting $c$ (seed 0: 6/11, seed 1: 5/11, seed 2: 5/11). For example, on \texttt{validation\_0141} (\texttt{67 * 78 - 39}, gold 5187), \texttt{mt\_lora} computes $67 \times 78 = 5226$ accurately on all three seeds and drops \texttt{- 39}. Similarly, on seed 2 \texttt{validation\_0143} (\texttt{33 * 75 - 88}, gold 2387), it computes $33 \times 75 = 2475$ and outputs \texttt{FINAL: 2475}.
+\item \emph{Lost or corrupted operands:} On expressions of the form $(a - b) \times c$, the model often drops the leading subtraction or sign; e.g., on seed 2 \texttt{validation\_0144} (\texttt{(99 - 62) * 3}, gold 111), it outputs \texttt{90 * 3 = 270}, \texttt{62 * 3 = 186}, \texttt{270 + 186 = 456}, \texttt{FINAL: 456}. Single-operator rows occasionally swap digits or repeat operands (e.g., seed 2 \texttt{validation\_0138} computes \texttt{81 * 9 = 729} for \texttt{81 * 5}).
+\item \emph{Strict \texttt{FINAL:} formatting errors:} Of the 12 invalid replies, 11 stop after decomposing the first operand and emit space-separated pieces after \texttt{FINAL:} (such as \texttt{FINAL: 60 8} or \texttt{FINAL: 30 3 3}), while 1 (\texttt{validation\_0149}, seed 0) computes the right answer inline (\texttt{134 FINAL: 134}) without a newline.
+\end{itemize}
+\item \textbf{\texttt{p2\_adapter} (6/150 correct, 37/150 invalid).} Trained strictly on single-turn prompts, this adapter tries to solve incomplete turn-1 fragments immediately (e.g., \texttt{39 + 0 = 39}, \texttt{99 - 99 = 0}, or runaway multiplication chains such as \texttt{validation\_0108} seed 2 reaching 4,685,968). The corrupted assistant turns pollute the chat history, and 38/150 (25.3\%) final replies collapse to \texttt{42} (seed 0: 15, seed 1: 12, seed 2: 11). Most invalid replies are bare integers (e.g., \texttt{42}, \texttt{107} on seed 2 \texttt{validation\_0147}) or inline \texttt{FINAL:} lines (e.g., \texttt{204 FINAL: 204} on seed 2 \texttt{validation\_0113}).
+\item \textbf{\texttt{base} (6/150 correct, 4/150 invalid).} On turn 1, the frozen model either refuses/asks for clarification or evaluates an arbitrary fragment (e.g., \texttt{76 - 76 = 0} for \texttt{76 - 37} on seed 2 \texttt{validation\_0140}). At turn 12, it falls back to \texttt{FINAL: 42} on 40/150 rows (26.7\%; seed 0: 18, seed 1: 12, seed 2: 10), keeping format validity high even when the value is arbitrary.
+\end{itemize}
+
+\section{Discussion and Limitations}\label{sec:disc}
+\textbf{What works.} Teaching a compact LoRA adapter to acknowledge partial turns concisely solves two problems at once: it prevents premature arithmetic from polluting the context window and reduces 12-turn wall-clock time by 4.3--6.9$\times$ relative to \texttt{p2\_adapter} and \texttt{base}. This accounts for the large accuracy margin through 6 turns (89.33\% vs.\ 80.00\% and 74.00\%) and the +20.67 point lead at 12 turns.
+
+\textbf{Why 12 turns remains hard.} When an expression is fragmented across 12 user turns, the model must assemble tokens from distant turns before calculating. The dominance of truncated \texttt{- c} suffixes (16/33) and dropped leading parentheses shows that reassembly, not single-step arithmetic, is the main bottleneck.
+
+\textbf{Limitations.} All metrics are measured on a 50-row slice (\texttt{validation.csv} rows 100 to 149) with 3 seeds, so 1 task equals 2 percentage points per seed. The strict parser penalizes otherwise correct inline replies (e.g., \texttt{validation\_0149} seed 0). Finally, \texttt{mt\_lora} was trained and evaluated on CPU, so its runtimes are CPU timings, and the training logs, \texttt{baseline.py}, and \texttt{reward.py} are kept on the HPC account rather than in this repository.
+
+\textbf{Next steps.} Natural improvements include: (1) adding an explicit expression-recap step on the final turn before solving, so the model verifies all operators and parentheses in one contiguous line; and (2) increasing multi-turn training coverage of 12-turn splits containing trailing subtractions and parenthesized expressions.
+
+\begin{thebibliography}{9}
+\bibitem{qwen25} Qwen Team. Qwen2.5 Technical Report. arXiv:2412.15115, 2024.
+\bibitem{deepseekmath} Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, X. Bi, H. Zhang, M. Zhang, Y. K. Li, Y. Wu and D. Guo. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv:2402.03300, 2024.
+\bibitem{lora} E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang and W. Chen. LoRA: Low-Rank Adaptation of Large Language Models. ICLR 2022. arXiv:2106.09685.
+\bibitem{peft} S. Mangrulkar, S. Gugger, L. Debut, Y. Belkada, S. Paul, B. Bossan and M. Tietz. PEFT: State-of-the-art Parameter-Efficient Fine-Tuning methods. \url{https://github.com/huggingface/peft}, 2022.
+\bibitem{trl} L. von Werra, Y. Belkada, L. Tunstall, E. Beeching, T. Thrush, N. Lambert, S. Huang, K. Rasul, Q. Gallouedec, A. Dirhoussi, A. Villanova del Moral and S. Paniego Blanco. TRL: Transformer Reinforcement Learning. \url{https://github.com/huggingface/trl}, 2020.
+\end{thebibliography}
+
+\vspace{6pt}
+\textbf{AI use.} Coding LLMs were used for help with writing and debugging the code and this report.
+
+\end{document}
