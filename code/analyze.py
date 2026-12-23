@@ -2,7 +2,8 @@
 
 Reads the per-seed result files written by multiturn_eval.py (columns
 method,turns,seed,n,accuracy,invalid,seconds) for validation.csv rows 100 to 149
-(since test.csv has no answer column), averages over seeds, and writes
+(since test.csv has no answer column), averages over seeds, and writes the CSVs to
+results/ and the plots to figures/ (both at the top of the repository):
     results_summary.csv          mean and standard deviation per method and number of turns
     plot_accuracy_vs_turns.png   accuracy against turns, one line per method, error bars = std over seeds
     plot_invalid_vs_turns.png    share of final replies with no valid FINAL: line
@@ -12,8 +13,8 @@ method,turns,seed,n,accuracy,invalid,seconds) for validation.csv rows 100 to 149
 
 Nothing is overwritten unless --force is given.
 
-Example:
-    python analyze.py results_test_base.csv results_test_mt_lora.csv results_test_p2_adapter.csv
+Example, from the top of the repository:
+    python code/analyze.py results/results_test_base.csv results/results_test_mt_lora.csv results/results_test_p2_adapter.csv
 """
 import argparse
 import csv
@@ -162,15 +163,17 @@ def difficulty_plot(acc, path):
 
 
 def main():
+    repo = Path(__file__).resolve().parent.parent
     p = argparse.ArgumentParser()
     p.add_argument("results", nargs="+", type=Path)
     p.add_argument("--prefix", default="", help="text put in front of every output file name")
-    p.add_argument("--outdir", type=Path, default=Path("."))
+    p.add_argument("--results-dir", type=Path, default=repo / "results", help="where the CSV outputs go")
+    p.add_argument("--figures-dir", type=Path, default=repo / "figures", help="where the PNG plots go")
     p.add_argument("--force", action="store_true")
     a = p.parse_args()
 
     rows = read_results(a.results)
-    out = lambda name: a.outdir / f"{a.prefix}{name}"
+    out = lambda name: (a.results_dir if name.endswith(".csv") else a.figures_dir) / f"{a.prefix}{name}"
     targets = [out(n) for n in ["results_summary.csv", "plot_accuracy_vs_turns.png",
                                 "plot_invalid_vs_turns.png", "plot_per_seed.png",
                                 "results_by_difficulty.csv", "plot_difficulty.png"]]

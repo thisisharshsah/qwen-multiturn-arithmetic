@@ -6,7 +6,7 @@ Evaluation and analysis artifacts for **Deep Learning Project 3**, comparing thr
 - **`p2_adapter`**: Project 2 single-turn arithmetic LoRA adapter (SFT warm start + hard-focus GRPO, `946,176` trainable params)
 - **`mt_lora`**: multi-turn LoRA adapter trained to wait on partial turns before solving on the final turn
 
-## Evaluation Split and Protocol (`multiturn_eval.py`)
+## Evaluation Split and Protocol (`code/multiturn_eval.py`)
 
 - **Split**: `validation.csv` rows `100` to `149` (`n = 50` expressions per seed)
 - **Seeds**: `0`, `1`, `2` (3 seeds total)
@@ -15,7 +15,7 @@ Evaluation and analysis artifacts for **Deep Learning Project 3**, comparing thr
 - **CLI defaults**: `--batch 32`, `--max-new-tokens 128`, `--temperature 0.7` (`0` means greedy decoding)
 - **Output format**: only the final reply is scored with the strict `FINAL:` parser from `reward.py` (`FINAL: <integer>` as the last nonempty line, max 6 digits)
 
-## Summary Results (`results_summary.csv`)
+## Summary Results (`results/results_summary.csv`)
 
 | Method | Turns | Mean Acc | Std Acc | Min–Max Acc | Mean Invalid |
 |---|---:|---:|---:|---:|---:|
@@ -59,30 +59,43 @@ Evaluation and analysis artifacts for **Deep Learning Project 3**, comparing thr
 
 ## Repository Contents
 
-- `analyze.py` — aggregates per-method CSVs and generates summary tables and plots (labels charts with `validation.csv rows 100 to 149`)
-- `results_test_base.csv`, `results_test_mt_lora.csv`, `results_test_p2_adapter.csv` — per-seed evaluation outputs
-- `results_summary.csv` — aggregated mean/std/min/max accuracy and invalid rates
-- `plot_accuracy_vs_turns.png`, `plot_invalid_vs_turns.png`, `plot_per_seed.png` — generated figures
-- `baseline.py` — multi-turn baseline: `split_task`, `FINAL_REQUEST`, seeding and batched generation shared by evaluation and training
-- `infer.py` — Project 2 greedy single-turn inference with a LoRA adapter (writes `submission.csv` and a `.jsonl` trace); imported by `baseline.py`
-- `reward.py` — strict `FINAL:` answer parser, GRPO reward and the standard task prompt
-- `train_pipeline.py` — Project 2 SFT warm start, GRPO training and greedy evaluation; provides `make_trace` for verified step-by-step targets
-- `multiturn_eval.py` — multi-turn evaluation of `base`, `p2_adapter` and `mt_lora` over 1, 3, 6 and 12 turns, writing per-seed CSVs and `*_samples.jsonl`
-- `train_multiturn.py` — trains the `mt_lora` adapter on split chats, starting from the Project 2 adapter
+**`code/`** (the scripts import each other by module name, so they stay together in this folder)
+
+- `code/analyze.py` — aggregates per-method CSVs and generates summary tables and plots (labels charts with `validation.csv rows 100 to 149`); writes CSVs to `results/` and plots to `figures/`
+- `code/baseline.py` — multi-turn baseline: `split_task`, `FINAL_REQUEST`, seeding and batched generation shared by evaluation and training
+- `code/infer.py` — Project 2 greedy single-turn inference with a LoRA adapter (writes `submission.csv` and a `.jsonl` trace); imported by `baseline.py`
+- `code/reward.py` — strict `FINAL:` answer parser, GRPO reward and the standard task prompt
+- `code/train_pipeline.py` — Project 2 SFT warm start, GRPO training and greedy evaluation; provides `make_trace` for verified step-by-step targets
+- `code/multiturn_eval.py` — multi-turn evaluation of `base`, `p2_adapter` and `mt_lora` over 1, 3, 6 and 12 turns, writing per-seed CSVs and `*_samples.jsonl`
+- `code/train_multiturn.py` — trains the `mt_lora` adapter on split chats, starting from the Project 2 adapter
+
+**`results/`**
+
+- `results/results_test_base.csv`, `results/results_test_mt_lora.csv`, `results/results_test_p2_adapter.csv` — per-seed evaluation outputs
+- `results/results_summary.csv` — aggregated mean/std/min/max accuracy and invalid rates
+- `results/results_by_difficulty.csv` — accuracy by task difficulty and turn count, pooled over seeds
+
+**`figures/`**
+
+- `figures/plot_accuracy_vs_turns.png`, `figures/plot_invalid_vs_turns.png`, `figures/plot_per_seed.png`, `figures/plot_difficulty.png` — generated figures
+
+**`report/`**
+
+- `report/qwen-multiturn-arithmetic.tex`, `report/qwen-multiturn-arithmetic.pdf` — the Project 3 report source and PDF (build from inside `report/`; figures load from `../figures/`)
 
 ## Reproducing Plots (Including Difficulty Breakdown)
 
-Copy the three `results_test_*_samples.jsonl` files next to the CSVs in this directory, then run `analyze.py` with a Python environment that has `matplotlib` installed (e.g., `~/Downloads/.venv`):
+Copy the three `results_test_*_samples.jsonl` files into `results/`, next to the CSVs, then run `code/analyze.py` from the top of the repository with a Python environment that has `matplotlib` installed (e.g., `~/Downloads/.venv`):
 
 ```bash
-cp ~/Downloads/results_test_*_samples.jsonl .
-~/Downloads/.venv/bin/python analyze.py --force \
-  results_test_base.csv \
-  results_test_mt_lora.csv \
-  results_test_p2_adapter.csv
+cp ~/Downloads/results_test_*_samples.jsonl results/
+~/Downloads/.venv/bin/python code/analyze.py --force \
+  results/results_test_base.csv \
+  results/results_test_mt_lora.csv \
+  results/results_test_p2_adapter.csv
 ```
 
-With the `*_samples.jsonl` files present, `analyze.py` also generates `results_by_difficulty.csv` and `plot_difficulty.png`.
+Summary CSVs are written to `results/` and plots to `figures/`. With the `*_samples.jsonl` files present, `analyze.py` also generates `results/results_by_difficulty.csv` and `figures/plot_difficulty.png`.
 
 ## Notes for Reporting
 
