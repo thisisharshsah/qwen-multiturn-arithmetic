@@ -54,7 +54,7 @@ We evaluate how well \texttt{Qwen/Qwen2.5-0.5B-Instruct} \cite{qwen25} solves in
 We compare three methods on the same subset of \texttt{validation.csv} (rows 100 to 149, $n = 50$ expressions per seed, seeds 0, 1, and 2):
 \begin{enumerate}
 \item \textbf{\texttt{base}:} frozen \texttt{Qwen/Qwen2.5-0.5B-Instruct}.
-\item \textbf{\texttt{p2\_adapter}:} the Project 2 single-turn arithmetic LoRA adapter \cite{lora,peft} trained with an SFT warm start followed by hard-focus GRPO \cite{deepseekmath,trl} (rank 7 on \texttt{q\_proj}, \texttt{k\_proj}, \texttt{v\_proj}, and \texttt{o\_proj}, alpha 14, 946,176 trainable parameters).
+\item \textbf{\texttt{p2\_adapter}:} the Project 2 single-turn arithmetic LoRA adapter \cite{lora,peft} trained with an SFT warm start followed by hard-focus GRPO \cite{deepseekmath,trl}.
 \item \textbf{\texttt{mt\_lora}:} a multi-turn LoRA adapter trained to wait on partial turns before solving on the final turn.
 \end{enumerate}
 
@@ -66,8 +66,6 @@ Main findings:
 \item \textbf{Distinct failure modes.} On 12-turn tasks, \texttt{mt\_lora} waits cleanly on turn 1 and fails during cross-turn reconstruction (most often dropping the trailing subtraction on $a \times b - c$, in 16 of 33 rows). By contrast, \texttt{p2\_adapter} and \texttt{base} answer incomplete turn-1 fragments or refuse, and frequently collapse to \texttt{42} (38/150 and 40/150 rows respectively).
 \end{itemize}
 
-The remaining sections cover prior work (Section~\ref{sec:prior}), the evaluation protocol (Section~\ref{sec:protocol}), methods and provenance notes (Section~\ref{sec:methods}), quantitative results (Section~\ref{sec:results}), 12-turn error analysis (Section~\ref{sec:errors}), and discussion (Section~\ref{sec:disc}).
-
 \section{Prior Work}\label{sec:prior}
 Laban et al.~\cite{laban2025} compare single-turn and multi-turn settings in more than 200,000 simulated conversations and find that top open- and closed-weight LLMs perform significantly worse when instructions are split across turns, with an average drop of 39\% across six generation tasks, largely because they make assumptions in early turns and prematurely attempt final solutions. Zheng et al.~\cite{mtbench} introduce MT-Bench, a multi-turn question set, together with Chatbot Arena, and show that strong LLM judges agree with human preferences over 80\% of the time, which makes multi-turn evaluation of chat assistants scalable. Liu et al.~\cite{lostmiddle} show that language models do not robustly use information spread across long contexts: performance is highest when the relevant information is at the beginning or end of the input and degrades significantly when it is in the middle. This project differs in testing a controlled arithmetic task with a strict answer format, where every final reply is checked exactly, and in fixing the multi-turn failure with a parameter-capped LoRA adapter rather than only measuring it.
 
@@ -76,7 +74,7 @@ Evaluation is implemented in \texttt{multiturn\_eval.py}. For each expression in
 
 Adapters are loaded onto \texttt{Qwen/Qwen2.5-0.5B-Instruct} via \texttt{PeftModel.from\_pretrained} and merged with \texttt{merge\_and\_unload()}. Model inference runs in \texttt{bfloat16} on CUDA (or \texttt{float32} on CPU) with \texttt{sdpa} attention, left padding, and KV caching enabled. CLI defaults in \texttt{multiturn\_eval.py} are \texttt{--batch 32}, \texttt{--max-new-tokens 128}, and \texttt{--temperature 0.7} (0 selects greedy decoding). Only the last assistant reply is scored using \texttt{reward.parse\_answer}, which accepts an integer of at most six digits only when there is a single \texttt{FINAL:} line positioned as the last nonempty line; anything else is recorded as \texttt{INVALID}.
 
-\textbf{Closing request.} The original \texttt{baseline.py.bak} ends a split task with \emph{That was the last part of the task. Now give the final answer.} The current \texttt{baseline.py}, which both the evaluation and the training script import, adds one sentence, so \texttt{FINAL\_REQUEST} reads \emph{That was the last part of the task. Now give the final answer. End your reply with a line of the form FINAL: <number>.} \texttt{split\_task} cuts the prompt at sentence boundaries, falls back to word boundaries when the prompt has fewer than $k$ sentences, and joins consecutive units into exactly $k$ pieces of roughly equal length.
+\textbf{Closing request.} \texttt{FINAL\_REQUEST} reads \emph{That was the last part of the task. Now give the final answer. End your reply with a line of the form FINAL: <number>.} \texttt{split\_task} cuts at sentence boundaries (word boundaries if there are fewer than $k$) and joins units into $k$ pieces of roughly equal length.
 
 \section{Methods}\label{sec:methods}
 \textbf{\texttt{base}.} Frozen \texttt{Qwen/Qwen2.5-0.5B-Instruct} with no adapter weights.
@@ -232,7 +230,8 @@ The 450 saved 12-turn records (150 per method across seeds 0, 1, and 2) in the t
 
 \textbf{Next steps.} Natural improvements include: (1) adding an explicit expression-recap step on the final turn before solving, so the model verifies all operators and parentheses in one contiguous line; and (2) increasing multi-turn training coverage of 12-turn splits containing trailing subtractions and parenthesized expressions.
 
-\begin{thebibliography}{9}
+{\small\setstretch{1}
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}
 \bibitem{qwen25} Qwen Team. Qwen2.5 Technical Report. arXiv:2412.15115, 2024.
 \bibitem{deepseekmath} Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, X. Bi, H. Zhang, M. Zhang, Y. K. Li, Y. Wu and D. Guo. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv:2402.03300, 2024.
 \bibitem{lora} E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang and W. Chen. LoRA: Low-Rank Adaptation of Large Language Models. ICLR 2022. arXiv:2106.09685.
@@ -242,6 +241,7 @@ The 450 saved 12-turn records (150 per method across seeds 0, 1, and 2) in the t
 \bibitem{mtbench} L. Zheng, W.-L. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez and I. Stoica. Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. NeurIPS 2023 Datasets and Benchmarks Track. arXiv:2306.05685.
 \bibitem{lostmiddle} N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni and P. Liang. Lost in the Middle: How Language Models Use Long Contexts. Transactions of the Association for Computational Linguistics. arXiv:2307.03172, 2023.
 \end{thebibliography}
+}
 
 \vspace{6pt}
 \textbf{AI use.} We used AI tools only to learn the relevant concepts and tools and to help us use them in this project.
