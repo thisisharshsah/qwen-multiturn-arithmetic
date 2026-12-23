@@ -44,7 +44,11 @@ NYU Tandon School of Engineering, Deep Learning, Fall 2026, Project 3\par
 Code: \url{https://github.com/thisisharshsah/qwen-multiturn-arithmetic}\par
 \end{center}
 
-\section{Overview}\label{sec:overview}
+\section{Introduction}\label{sec:intro}
+\textbf{Research question:} does a single-turn arithmetic LoRA adapter remain accurate when the same task arrives split across several user turns, and can a multi-turn LoRA adapter under 1M trainable parameters recover that accuracy?
+
+\textbf{Motivation.} Real users often give instructions across several messages, and models tend to answer before the task is complete, which pollutes the conversation history with answers to partial tasks that later turns must work around. Small adapters trained only on single-turn prompts may make this worse, since they learn to solve whatever text they receive straight away.
+
 We evaluate how well \texttt{Qwen/Qwen2.5-0.5B-Instruct} \cite{qwen25} solves integer arithmetic expressions when a single task prompt is split across 1, 3, 6, or 12 consecutive user turns. Every turn receives a reply from the model, the full conversation history is preserved, and only the final assistant reply is scored against a strict \texttt{FINAL:} integer format.
 
 We compare three methods on the same subset of \texttt{validation.csv} (rows 100 to 149, $n = 50$ expressions per seed, seeds 0, 1, and 2):
@@ -62,7 +66,10 @@ Main findings:
 \item \textbf{Distinct failure modes.} On 12-turn tasks, \texttt{mt\_lora} waits cleanly on turn 1 and fails during cross-turn reconstruction (most often dropping the trailing subtraction on $a \times b - c$, in 16 of 33 rows). By contrast, \texttt{p2\_adapter} and \texttt{base} answer incomplete turn-1 fragments or refuse, and frequently collapse to \texttt{42} (38/150 and 40/150 rows respectively).
 \end{itemize}
 
-The remaining sections cover the evaluation protocol (Section~\ref{sec:protocol}), methods and provenance notes (Section~\ref{sec:methods}), quantitative results (Section~\ref{sec:results}), 12-turn error analysis (Section~\ref{sec:errors}), and discussion (Section~\ref{sec:disc}).
+The remaining sections cover prior work (Section~\ref{sec:prior}), the evaluation protocol (Section~\ref{sec:protocol}), methods and provenance notes (Section~\ref{sec:methods}), quantitative results (Section~\ref{sec:results}), 12-turn error analysis (Section~\ref{sec:errors}), and discussion (Section~\ref{sec:disc}).
+
+\section{Prior Work}\label{sec:prior}
+Laban et al.~\cite{laban2025} compare single-turn and multi-turn settings in more than 200,000 simulated conversations and find that top open- and closed-weight LLMs perform significantly worse when instructions are split across turns, with an average drop of 39\% across six generation tasks, largely because they make assumptions in early turns and prematurely attempt final solutions. Zheng et al.~\cite{mtbench} introduce MT-Bench, a multi-turn question set, together with Chatbot Arena, and show that strong LLM judges agree with human preferences over 80\% of the time, which makes multi-turn evaluation of chat assistants scalable. Liu et al.~\cite{lostmiddle} show that language models do not robustly use information spread across long contexts: performance is highest when the relevant information is at the beginning or end of the input and degrades significantly when it is in the middle. This project differs in testing a controlled arithmetic task with a strict answer format, where every final reply is checked exactly, and in fixing the multi-turn failure with a parameter-capped LoRA adapter rather than only measuring it.
 
 \section{Evaluation Protocol}\label{sec:protocol}
 Evaluation is implemented in \texttt{multiturn\_eval.py}. For each expression in rows 100 to 149 of \texttt{validation.csv} ($n = 50$ rows per seed), \texttt{build\_pieces} takes the standard user prompt returned by \texttt{reward.messages(expression)} and splits it into $k \in \{1, 3, 6, 12\}$ pieces using \texttt{baseline.split\_task}. When $k > 1$, \texttt{baseline.FINAL\_REQUEST} is appended to the final piece. Pieces are sent one per user turn, the model generates a reply after each turn, and the entire multi-turn chat history is retained.
@@ -221,7 +228,7 @@ The 450 saved 12-turn records (150 per method across seeds 0, 1, and 2) in the t
 
 \textbf{Why 12 turns remains hard.} When an expression is fragmented across 12 user turns, the model must assemble tokens from distant turns before calculating. The dominance of truncated \texttt{- c} suffixes (16/33) and dropped leading parentheses shows that reassembly, not single-step arithmetic, is the main bottleneck.
 
-\textbf{Limitations.} All metrics are measured on a 50-row slice (\texttt{validation.csv} rows 100 to 149) with 3 seeds, so 1 task equals 2 percentage points per seed. The strict parser penalizes otherwise correct inline replies (e.g., \texttt{validation\_0149} seed 0). Finally, \texttt{mt\_lora} was trained and evaluated on CPU, so its runtimes are CPU timings, and the training logs, \texttt{baseline.py}, and \texttt{reward.py} are kept on the HPC account rather than in this repository.
+\textbf{Limitations.} All metrics are measured on a 50-row slice (\texttt{validation.csv} rows 100 to 149) with 3 seeds, so 1 task equals 2 percentage points per seed. The strict parser penalizes otherwise correct inline replies (e.g., \texttt{validation\_0149} seed 0). Finally, \texttt{mt\_lora} was trained and evaluated on CPU, so its runtimes are CPU timings, and the training logs are kept on the HPC account rather than in this repository.
 
 \textbf{Next steps.} Natural improvements include: (1) adding an explicit expression-recap step on the final turn before solving, so the model verifies all operators and parentheses in one contiguous line; and (2) increasing multi-turn training coverage of 12-turn splits containing trailing subtractions and parenthesized expressions.
 
@@ -231,6 +238,9 @@ The 450 saved 12-turn records (150 per method across seeds 0, 1, and 2) in the t
 \bibitem{lora} E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang and W. Chen. LoRA: Low-Rank Adaptation of Large Language Models. ICLR 2022. arXiv:2106.09685.
 \bibitem{peft} S. Mangrulkar, S. Gugger, L. Debut, Y. Belkada, S. Paul, B. Bossan and M. Tietz. PEFT: State-of-the-art Parameter-Efficient Fine-Tuning methods. \url{https://github.com/huggingface/peft}, 2022.
 \bibitem{trl} L. von Werra, Y. Belkada, L. Tunstall, E. Beeching, T. Thrush, N. Lambert, S. Huang, K. Rasul, Q. Gallouedec, A. Dirhoussi, A. Villanova del Moral and S. Paniego Blanco. TRL: Transformer Reinforcement Learning. \url{https://github.com/huggingface/trl}, 2020.
+\bibitem{laban2025} P. Laban, H. Hayashi, Y. Zhou and J. Neville. LLMs Get Lost In Multi-Turn Conversation. arXiv:2505.06120, 2025.
+\bibitem{mtbench} L. Zheng, W.-L. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez and I. Stoica. Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. NeurIPS 2023 Datasets and Benchmarks Track. arXiv:2306.05685.
+\bibitem{lostmiddle} N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni and P. Liang. Lost in the Middle: How Language Models Use Long Contexts. Transactions of the Association for Computational Linguistics. arXiv:2307.03172, 2023.
 \end{thebibliography}
 
 \vspace{6pt}
