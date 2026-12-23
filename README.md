@@ -64,6 +64,7 @@ Evaluation and analysis artifacts for **Deep Learning Project 3**, comparing thr
 - `results_summary.csv` — aggregated mean/std/min/max accuracy and invalid rates
 - `plot_accuracy_vs_turns.png`, `plot_invalid_vs_turns.png`, `plot_per_seed.png` — generated figures
 - `baseline.py` — multi-turn baseline: `split_task`, `FINAL_REQUEST`, seeding and batched generation shared by evaluation and training
+- `infer.py` — Project 2 greedy single-turn inference with a LoRA adapter (writes `submission.csv` and a `.jsonl` trace); imported by `baseline.py`
 - `reward.py` — strict `FINAL:` answer parser, GRPO reward and the standard task prompt
 - `train_pipeline.py` — Project 2 SFT warm start, GRPO training and greedy evaluation; provides `make_trace` for verified step-by-step targets
 - `multiturn_eval.py` — multi-turn evaluation of `base`, `p2_adapter` and `mt_lora` over 1, 3, 6 and 12 turns, writing per-seed CSVs and `*_samples.jsonl`
