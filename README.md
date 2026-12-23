@@ -63,6 +63,11 @@ Evaluation and analysis artifacts for **Deep Learning Project 3**, comparing thr
 - `results_test_base.csv`, `results_test_mt_lora.csv`, `results_test_p2_adapter.csv` — per-seed evaluation outputs
 - `results_summary.csv` — aggregated mean/std/min/max accuracy and invalid rates
 - `plot_accuracy_vs_turns.png`, `plot_invalid_vs_turns.png`, `plot_per_seed.png` — generated figures
+- `baseline.py` — multi-turn baseline: `split_task`, `FINAL_REQUEST`, seeding and batched generation shared by evaluation and training
+- `reward.py` — strict `FINAL:` answer parser, GRPO reward and the standard task prompt
+- `train_pipeline.py` — Project 2 SFT warm start, GRPO training and greedy evaluation; provides `make_trace` for verified step-by-step targets
+- `multiturn_eval.py` — multi-turn evaluation of `base`, `p2_adapter` and `mt_lora` over 1, 3, 6 and 12 turns, writing per-seed CSVs and `*_samples.jsonl`
+- `train_multiturn.py` — trains the `mt_lora` adapter on split chats, starting from the Project 2 adapter
 
 ## Reproducing Plots (Including Difficulty Breakdown)
 
@@ -81,4 +86,3 @@ With the `*_samples.jsonl` files present, `analyze.py` also generates `results_b
 ## Notes for Reporting
 
 - Document that all reported metrics use `validation.csv` rows `100` to `149` (`n = 50`/seed), along with training set size and any `FINAL: <number>` prompt changes relative to earlier baselines.
-- Add the Project 3 training/evaluation scripts (`multiturn_eval.py`, training script, etc.) if publishing this repository standalone.
